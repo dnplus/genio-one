@@ -57,10 +57,11 @@ test("Gateway replica bootstrap assigns one durable Runtime identity per Pod", (
 });
 
 test("Helm Gateway uses per-replica one-time bootstrap files", async () => {
-  const [runtimeTemplate, secretTemplate, postInstallTemplate, platformTemplate, values] =
+  const [runtimeTemplate, secretTemplate, helperTemplate, postInstallTemplate, platformTemplate, values] =
     await Promise.all([
       readFile(resolve(import.meta.dirname, "../../../deploy/helm/genio-one/templates/gateway-runtime.yaml"), "utf8"),
       readFile(resolve(import.meta.dirname, "../../../deploy/helm/genio-one/templates/secrets.yaml"), "utf8"),
+      readFile(resolve(import.meta.dirname, "../../../deploy/helm/genio-one/templates/_helpers.tpl"), "utf8"),
       readFile(resolve(import.meta.dirname, "../../../deploy/helm/genio-one/templates/post-install.yaml"), "utf8"),
       readFile(resolve(import.meta.dirname, "../../../deploy/helm/genio-one/templates/platform.yaml"), "utf8"),
       readFile(resolve(import.meta.dirname, "../../../deploy/helm/genio-one/values.yaml"), "utf8"),
@@ -86,6 +87,18 @@ test("Helm Gateway uses per-replica one-time bootstrap files", async () => {
   assert.match(runtimeTemplate, /GENIO_ONE_POLICY_ROOT/);
   assert.match(runtimeTemplate, /GENIO_ONE_TOKEN_VAULT_KEY/);
   assert.match(runtimeTemplate, /tcpSocket/);
+  assert.match(runtimeTemplate, /automountServiceAccountToken: false/);
+  assert.equal(runtimeTemplate.match(/mountPath: \/var\/run\/secrets\/kubernetes\.io\/serviceaccount/g)?.length, 1);
+  assert.doesNotMatch(runtimeTemplate, /name: product-secrets/);
+  assert.equal(runtimeTemplate.match(/name: gateway-verification-keyrings, mountPath:/g)?.length, 2);
+  const keyringVolume = runtimeTemplate.slice(
+    runtimeTemplate.lastIndexOf("        - name: gateway-verification-keyrings"),
+    runtimeTemplate.indexOf("        - { name: gateway-bootstrap"),
+  );
+  assert.deepEqual(
+    [...keyringVolume.matchAll(/- \{ key: ([^,]+), path:/g)].map((match) => match[1]),
+    ["policy-release-root-keys.json", "runtime-command-verification-keys.json"],
+  );
   assert.doesNotMatch(runtimeTemplate, /ai-mcp-processor/);
   assert.doesNotMatch(runtimeTemplate, /startupProbe: \{ httpGet/);
   assert.doesNotMatch(runtimeTemplate, /--gateway-client-id\n/);
@@ -93,8 +106,18 @@ test("Helm Gateway uses per-replica one-time bootstrap files", async () => {
   assert.doesNotMatch(secretTemplate, /gateway-client-id-/);
   assert.doesNotMatch(secretTemplate, /gateway-client-secret-/);
   assert.doesNotMatch(secretTemplate, /gateway-report-private-key-/);
-  assert.match(secretTemplate, /runtime-command-verification-keys\.json/);
-  assert.match(secretTemplate, /policy-release-root-keys\.json/);
+  const verificationSecretMarker = "app.kubernetes.io/component: gateway-verification";
+  const verificationSecretIndex = secretTemplate.indexOf(verificationSecretMarker);
+  assert.notEqual(verificationSecretIndex, -1);
+  const productSecretTemplate = secretTemplate.slice(0, verificationSecretIndex);
+  const verificationSecretTemplate = secretTemplate.slice(verificationSecretIndex);
+  assert.match(productSecretTemplate, /runtime-command-signing-private-key\.pem/);
+  assert.doesNotMatch(productSecretTemplate, /runtime-command-verification-keys\.json/);
+  assert.doesNotMatch(productSecretTemplate, /policy-release-root-keys\.json/);
+  assert.match(verificationSecretTemplate, /runtime-command-verification-keys\.json/);
+  assert.match(verificationSecretTemplate, /policy-release-root-keys\.json/);
+  assert.doesNotMatch(verificationSecretTemplate, /signing-private-key\.pem/);
+  assert.match(helperTemplate, /gatewayVerificationExistingSecret/);
   assert.doesNotMatch(secretTemplate, /gateway-client-secret:/);
   assert.match(postInstallTemplate, /GENIO_ONE_GATEWAY_RUNTIME_IDS/);
   assert.match(postInstallTemplate, /GENIO_ONE_KUBERNETES_GATEWAY_BOOTSTRAP_SECRET/);
@@ -111,6 +134,7 @@ test("Helm Gateway uses per-replica one-time bootstrap files", async () => {
   assert.doesNotMatch(platformTemplate, /GENIO_ONE_GATEWAY_RUNTIME_ID, value/);
   assert.doesNotMatch(values, /gatewayClientCredentials:/);
   assert.match(values, /gatewayServices:/);
+  assert.match(values, /gatewayVerificationExistingSecret:/);
   assert.match(values, /tokenVaultKey:/);
   assert.doesNotMatch(values, /gatewayClientSecret:/);
   assert.doesNotMatch(values, /runtimeId:/);

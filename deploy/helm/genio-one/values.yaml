@@ -63,6 +63,10 @@ images:
 
 secrets:
   existingSecret: ""
+  # Existing Secret containing only the Gateway's public verification keyrings.
+  # When existingSecret is set, this defaults to that Secret for compatibility;
+  # set it separately to preserve Secret-level isolation in externally managed deployments.
+  gatewayVerificationExistingSecret: ""
   postgresPassword: ""
   valkeyPassword: ""
   tokenVaultKey: ""
