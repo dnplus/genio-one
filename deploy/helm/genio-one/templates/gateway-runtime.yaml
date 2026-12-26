@@ -171,7 +171,7 @@ spec:
     spec:
       serviceAccountName: {{ include "genio-one.fullname" . }}-gateway-runtime
       {{- include "genio-one.imagePullSecrets" . | nindent 6 }}
-      automountServiceAccountToken: true
+      automountServiceAccountToken: false
       securityContext: { runAsNonRoot: true, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
       initContainers:
         - name: wait-for-gateway-bootstrap
@@ -216,6 +216,9 @@ spec:
             - name: gateway-bootstrap
               mountPath: /var/run/secrets/genio-one/gateway-bootstrap
               readOnly: true
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
             - { name: runtime-state, mountPath: /var/lib/genio-one/gateway-runtime }
         - name: authorizer
           image: {{ include "genio-one.image" (list .Values.images.gatewayServices .) }}
@@ -250,7 +253,7 @@ spec:
           resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, readOnlyRootFilesystem: true, runAsUser: 65532, runAsGroup: 65532 }
           volumeMounts:
-            - { name: product-secrets, mountPath: /var/run/secrets/genio-one, readOnly: true }
+            - { name: gateway-verification-keyrings, mountPath: /var/run/secrets/genio-one, readOnly: true }
             - { name: runtime-state, mountPath: /var/lib/genio-one/gateway-runtime }
         - name: processor
           image: {{ include "genio-one.image" (list .Values.images.gatewayServices .) }}
@@ -315,14 +318,32 @@ spec:
           resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] }, readOnlyRootFilesystem: true, runAsUser: 65532, runAsGroup: 65532 }
           volumeMounts:
-            - { name: product-secrets, mountPath: /var/run/secrets/genio-one, readOnly: true }
+            - { name: gateway-verification-keyrings, mountPath: /var/run/secrets/genio-one, readOnly: true }
             - { name: runtime-state, mountPath: /var/lib/genio-one/gateway-runtime }
             {{- if .Values.processorAdapters.configMap.name }}
             - { name: processor-adapters, mountPath: /var/run/genio-one/processor-adapters, readOnly: true }
             {{- end }}
       volumes:
-        - { name: product-secrets, secret: { secretName: {{ include "genio-one.secretName" . }} } }
+        - name: gateway-verification-keyrings
+          secret:
+            secretName: {{ include "genio-one.gatewayVerificationSecretName" . }}
+            items:
+              - { key: policy-release-root-keys.json, path: policy-release-root-keys.json }
+              - { key: runtime-command-verification-keys.json, path: runtime-command-verification-keys.json }
         - { name: gateway-bootstrap, secret: { secretName: {{ include "genio-one.fullname" . }}-gateway-bootstrap } }
+        - name: kube-api-access
+          projected:
+            defaultMode: 420
+            sources:
+              - serviceAccountToken: { path: token, expirationSeconds: 3607 }
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - { key: ca.crt, path: ca.crt }
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef: { apiVersion: v1, fieldPath: metadata.namespace }
         {{- if .Values.processorAdapters.configMap.name }}
         - name: processor-adapters
           configMap:

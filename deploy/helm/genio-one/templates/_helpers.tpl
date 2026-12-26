@@ -32,6 +32,16 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{- default (printf "%s-secrets" (include "genio-one.fullname" .)) .Values.secrets.existingSecret -}}
 {{- end -}}
 
+{{- define "genio-one.gatewayVerificationSecretName" -}}
+{{- if .Values.secrets.gatewayVerificationExistingSecret -}}
+{{- .Values.secrets.gatewayVerificationExistingSecret -}}
+{{- else if .Values.secrets.existingSecret -}}
+{{- .Values.secrets.existingSecret -}}
+{{- else -}}
+{{- printf "%s-gateway-verification" (include "genio-one.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "genio-one.image" -}}
 {{- $image := index . 0 -}}
 {{- if $image.digest -}}
